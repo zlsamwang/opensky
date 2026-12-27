@@ -348,6 +348,7 @@ function rememberRequest(text) {
   };
 }
 const paused = (message) => ({
+  id: "paused",
   title: tr("Paused"),
   text: message.replace(/^[^·]+· /, ""),
   left: { label: tr("Stop"), act: "dismiss" },

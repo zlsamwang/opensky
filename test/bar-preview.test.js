@@ -337,6 +337,79 @@ test("Enter repeat handling leaves composition, editing and Stop alone", () => {
     key({ ...event, repeat: true, preventDefault: assert.fail });
 });
 
+const pauseCard = {
+  kind: "notice",
+  notice: {
+    id: "paused",
+    title: "Paused",
+    text: "A key is still held down.",
+    left: { label: "Stop", act: "dismiss" },
+    right: { label: "Carry on", act: "carry" },
+  },
+};
+
+for (const pause of [
+  { kind: "paused", text: "Paused. You took over." },
+  pauseCard,
+])
+  test(`focus selects Carry on without resuming (${pause.kind})`, async () => {
+    const bar = loadBar({ platform: "win32" });
+    const { ui, get, buttons, active, key, sent } = bar;
+    await ui("end", pause);
+    const carry = pause === pauseCard ? buttons()[1] : get("carry");
+    assert.notEqual(active(), carry);
+    await ui("focus");
+    assert.equal(active(), carry);
+    for (const name of ["Enter", " "]) {
+      let prevented = false;
+      key({
+        key: name,
+        target: carry,
+        repeat: true,
+        preventDefault: () => (prevented = true),
+      });
+      assert.equal(prevented, true);
+    }
+    assert.deepEqual(sent, []);
+    key({ key: "Enter", target: carry, preventDefault: assert.fail });
+    carry.onclick();
+    assert.deepEqual(sent, [["next", "carry"]]);
+  });
+
+test("typing on Carry on keeps the first letter and draft", async () => {
+  const { ui, get, active, key, sent, submit } = loadBar();
+  await ui("end", pauseCard);
+  await ui("focus");
+  key({ key: "h", target: active(), preventDefault() {} });
+  assert.equal(active(), get("prompt"));
+  assert.equal(get("prompt").value, "h");
+  await ui("focus");
+  assert.equal(active(), get("prompt"));
+  await submit();
+  assert.deepEqual(sent, [["command", "h"]]);
+});
+
+test("only an active pause takes focus from the prompt", async () => {
+  const { ui, get, buttons, active, sent } = loadBar();
+  await ui("end", pauseCard);
+  buttons()[0].onclick();
+  await ui("focus");
+  assert.equal(active(), get("prompt"));
+  await ui("end", pauseCard);
+  await ui("end", {
+    kind: "notice",
+    notice: {
+      id: "cancelled",
+      title: "Not sent",
+      text: "Everything is still as it was.",
+      right: { label: "Try again", act: "carry" },
+    },
+  });
+  await ui("focus");
+  assert.equal(active(), get("prompt"));
+  assert.deepEqual(sent, [["next", "dismiss"]]);
+});
+
 test("practice is announced and reachable by Tab without submitting a command", async () => {
   const { ui, get, sent, key, text, active } = loadBar();
   const input = get("prompt");
@@ -1266,7 +1339,9 @@ test("the bar takes a new request after someone took over", async () => {
   };
   // Opening it again.
   const opened = await pause();
+  await opened.ui("focus");
   await opened.ui("opened");
+  assert.equal(opened.active(), opened.get("prompt"));
   assert.equal(opened.get("carry").hidden, true);
   assert.equal(opened.get("prompt").hidden, false);
   // Typing. The first letter counts, and nothing has to be stopped.

@@ -146,7 +146,8 @@ function show(next, text = "") {
   announce(next === "listening" ? tr("Listening") : text);
   refresh();
 }
-let updateRequest;
+let updateRequest, noticeCarry;
+const pauseButton = () => (mode === "paused" ? $("carry") : noticeCarry);
 function answerUpdate(action = "dismiss") {
   if (updateRequest === undefined) return;
   sky.send("next", action, updateRequest);
@@ -154,6 +155,7 @@ function answerUpdate(action = "dismiss") {
 }
 function closeSheet() {
   answerUpdate();
+  noticeCarry = undefined;
   $("sheet").hidden = true;
   $("sheet").dataset.kind = "";
   $("sheet").replaceChildren();
@@ -161,6 +163,7 @@ function closeSheet() {
 function openSheet(kind, ...nodes) {
   // A replacement can arrive without first closing the old sheet.
   answerUpdate();
+  noticeCarry = undefined;
   if (!$("settings").hidden) closeSettings();
   $("sheet").replaceChildren(...nodes.filter(Boolean));
   $("sheet").dataset.kind = kind;
@@ -248,6 +251,7 @@ function showReply(text) {
 // A problem or a decision. The main process sends the words and names the
 // action behind each button. Nothing here can approve anything.
 function notice({
+  id,
   title,
   text,
   left,
@@ -279,6 +283,8 @@ function notice({
       h(".prog", null, h("i", { style: `width:${progress}%` })),
     (left || right) && two(...buttons.filter(Boolean)),
   );
+  // Try again and Look again also send "carry". Only a pause gets focus.
+  if (id === "paused" && right?.act === "carry") noticeCarry = buttons[1];
   updateRequest = request;
   announce(title + ". " + text);
 }
@@ -511,7 +517,7 @@ async function listenOnOpen() {
 }
 // Typing instead of speaking goes into the bar and stops listening.
 function typeInstead(e) {
-  const paused = mode === "paused";
+  const paused = mode === "paused" || (noticeCarry && e.target === noticeCarry);
   if (!waiting && !paused && !(mode === "listening" && !said)) return;
   if (e.metaKey || e.ctrlKey || e.altKey || [...e.key].length !== 1) return;
   if (e.key === " " && e.target.closest?.("button")) return;
@@ -536,6 +542,13 @@ $("stop").onclick = () => sky.send("stop");
 $("carry").onclick = () => sky.send("next", "carry");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
+  // A key held while returning to the bar must not resume the task.
+  if (
+    e.repeat &&
+    (e.key === "Enter" || e.key === " ") &&
+    e.target === pauseButton()
+  )
+    return e.preventDefault();
   // Sending clears the prompt and turns Send into the microphone button.
   // A held Enter on either control must not toggle voice.
   if (
@@ -808,12 +821,17 @@ sky.on("ui", async (name, data) => {
       announce(practice);
       break;
     case "focus":
-      if ($("settings").hidden)
-        (practice && data === "last" ? lastBarButton() : input).focus();
+      if (!$("settings").hidden) break;
+      if (practice && data === "last") lastBarButton().focus();
+      else if (input.value && !input.hidden) input.focus();
+      else (pauseButton() ?? input).focus();
       break;
     case "opened":
       // Opening the bar again starts something new.
-      if (mode === "paused") show("idle");
+      if (mode === "paused") {
+        show("idle");
+        input.focus();
+      }
       opened = true;
       listenOnOpen();
       break;
